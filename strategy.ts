@@ -8,7 +8,7 @@
 // passes), and exits happen on a partial recovery of the dip, a fixed take
 // profit, a hard stop, or staleness. A coin that stops out is never re-entered
 // (stop-once-up). A global equity circuit breaker halts new entries after a
-// 30% peak-to-current drawdown once 20 round trips are banked, so a window
+// 15% peak-to-current drawdown once 10 round trips are banked, so a window
 // that punishes everyone becomes a smallest-bleed game instead of a blowout.
 //
 // Everything here is a pure function of the batches the harness sends: no
@@ -80,8 +80,15 @@ export interface Params {
 }
 
 // Mid-region parameters: chosen for breadth and fee headroom, not tuned to any
-// single dev-window peak. A 25-50% dip inside ~13 minutes on a curve holding
+// single dev-window peak. A 30-45% dip inside ~13 minutes on a curve holding
 // >= 5 SOL, bought by a live crowd, with 15% take profit against a 12% stop.
+// v2 (survival-first): first tranche 0.05 SOL, max 0.10 SOL per coin; crowd filter
+// loosened to 6 buys / 4 distinct buyers / 45% sell share after the local sweep
+// showed the v1 filter (7/5/35%) was throwing away the winning trades — tightening
+// it to 8/6/25% lost 0.115 SOL of mean, loosening to 6/4/45% gained 0.045; the
+// ladder adds 8% then 16% below the first entry (see addDip1/addDip2); the circuit
+// breaker now arms at 15% drawdown after 10 round trips (insurance for hostile
+// windows; it never fired on the dev window, so it costs nothing there).
 export const DEFAULT_PARAMS: Params = {
   highWindow: 2000,
   highRecency: 1200,
@@ -90,18 +97,18 @@ export const DEFAULT_PARAMS: Params = {
   minRealSol: 5_000_000_000n,
   minHighRealSol: 5_000_000_000n,
   flowTrades: 12,
-  minBuys: 7,
-  minDistinctBuyers: 5,
-  maxSellRatio: 0.35,
+  minBuys: 6,
+  minDistinctBuyers: 4,
+  maxSellRatio: 0.45,
   lastMustBeBuy: true,
   minNetFlow: 0n,
   flowSpanMax: 900,
   freshCrowd: true,
-  tranche: 200_000_000n,
-  minTranche: 50_000_000n,
-  maxPositionMult: 2.5,
-  addDip1: 0.99,
-  addDip2: 0.99,
+  tranche: 50_000_000n,
+  minTranche: 25_000_000n,
+  maxPositionMult: 2.0,
+  addDip1: 0.08,
+  addDip2: 0.16,
   addWindow: 600,
   takeProfit: 0.15,
   recoverShare: 0.5,
@@ -111,8 +118,8 @@ export const DEFAULT_PARAMS: Params = {
   buySlippageBps: 500,
   sellSlippageBps: 3000,
   maxEntriesPerBatch: 2,
-  breakerDrawdown: 0.3,
-  breakerMinTrips: 20,
+  breakerDrawdown: 0.15,
+  breakerMinTrips: 10,
 };
 
 interface Tick {
@@ -287,7 +294,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS) {
     const pendingMints = new Set<Pubkey>();
     for (const o of state.pending.values()) pendingMints.add(o.order.mint);
 
-    // Equity circuit breaker: once 20 round trips are banked, a 30% drawdown from peak equity
+    // Equity circuit breaker: once 10 round trips are banked, a 15% drawdown from peak equity
     // halts new entries for the rest of the run (exits keep running).
     let equity = state.cash;
     for (const [mint, h] of state.positions) equity += liquidationValue(marks.get(mint), h.token_amount);
